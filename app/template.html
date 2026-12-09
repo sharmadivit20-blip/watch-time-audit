@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Watch Time Audit</title>
+<style>
+:root{--ink:#1b2330;--muted:#515e72;--line:#d8e0ea;--accent:#1249a2;--gold:#8c4a15;--bg:#f5f7fb}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.52 system-ui,sans-serif}
+main{max-width:1180px;margin:auto;padding:52px 26px}header{padding-bottom:22px;border-bottom:1px solid var(--line)}
+h1{font-size:clamp(2.65rem,7vw,5.4rem);letter-spacing:-.075em;font-weight:760;line-height:1;margin:0}
+h2{font-size:clamp(1.45rem,4vw,2.05rem);letter-spacing:-.04em;line-height:1.14;margin:0 0 10px}
+header p{max-width:680px;margin:15px 0 0;color:var(--muted);font-size:1.1rem}
+.source{font-size:.86rem;color:var(--muted);margin:13px 0 0}
+a{color:var(--accent)}nav{display:flex;flex-wrap:wrap;gap:8px;margin:19px 0}
+button,select{font:inherit;border:1px solid #bdc9da;background:#fff;border-radius:5px;color:inherit;padding:7px 13px}
+button{cursor:pointer}button[aria-pressed=true]{background:#152d58;color:white;border-color:#152d58}button:focus-visible,select:focus-visible,a:focus-visible,.table:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+section{padding:clamp(14px,3vw,26px);border:1px solid var(--line);background:white;border-radius:9px}
+.controls{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 17px}label{display:flex;flex-direction:column;gap:4px;font-size:.86rem;font-weight:650}select{max-width:100%;min-width:130px}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:19px 0}
+.card{padding:12px 14px;background:#edf3fb;border-radius:5px}.card span{display:block;font-size:.86rem;color:var(--muted)}
+.card strong{font-size:clamp(1.28rem,3vw,2rem);font-variant-numeric:tabular-nums;display:block}
+figure{margin:16px 0}svg{width:100%;height:auto;display:block}
+figcaption,.note{color:var(--muted);font-size:.9rem}.table{overflow:auto;max-width:100%;margin:10px 0}
+table{width:100%;font-size:.9rem;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line)}thead{background:#eef2f8}
+.status{margin:14px 0}.alert{padding:10px 13px;background:#fcf3e9;border-left:3px solid #a95b1b}
+footer{color:var(--muted);font-size:.87rem;margin-top:17px}[hidden]{display:none!important}
+@media(max-width:570px){main{padding:31px 11px}.cards{gap:5px}.card{padding:7px}.card span{font-size:.75rem}.controls label{max-width:100%}.table tr :first-child{position:sticky;left:0;background:#fff}.table thead tr :first-child{background:#eef2f8}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Watch Time Audit</h1>
+<p>When feed watch time changes, inspect what was shown, how people watched it, and what a product team would need to test next.</p>
+<p class="source">KuaiRand-Pure · Recorded video impressions · April–May 2022</p>
+</header>
+<nav aria-label="Analysis views">
+<button id="diagnose" aria-pressed="true">Diagnose the change</button>
+<button id="cohort" aria-pressed="false">Return cohorts</button>
+<button id="bundle" aria-pressed="false">Duration trade-off</button>
+<button id="plan" aria-pressed="false">Plan an experiment</button>
+</nav>
+<section aria-labelledby="heading">
+<div class="controls" id="controls"></div>
+<h2 id="heading"></h2>
+<p id="status" class="status" role="status"></p>
+<div class="cards" id="cards"></div>
+<figure id="figure">
+<svg id="chart" role="img" aria-labelledby="chart-title"></svg>
+<figcaption id="caption"></figcaption>
+</figure>
+<div class="table" tabindex="0" role="region" aria-label="Detailed estimates"><table id="table"></table></div>
+<p id="note" class="note"></p>
+</section>
+<footer>Research report and reproducibility instructions are in the <a href="https://github.com/sharmadivit20-blip/watch-time-audit">source repository</a>. Visit the <a href="https://zenodo.org/records/10439422">original data release</a> for coverage and collection details.</footer>
+</main>
+<script type="application/json" id="study">__STUDY__</script>
+<script>
+"use strict";
+const data=JSON.parse(document.querySelector("#study").textContent);
+const get=(id)=>document.getElementById(id);
+const small=matchMedia("(max-width: 570px)");
+const f=(value,digits=2)=>Number(value).toFixed(digits);
+const pct=(value)=>f(100*value,1)+"%";
+const signed=(value,digits=2)=>Math.abs(value)<.5*10**-digits?f(0,digits):(value>0?"+":"")+f(value,digits);
+const n=(value)=>Number(value).toLocaleString("en-US");
+const sources=[["standard","Standard impressions"],["random","Random inserts"]];
+const state={view:"diagnose",source:"standard",spec:"surface × duration",offset:7,lift:.05,target:.80};
+const titles={diagnose:"Why did watch time move?",cohort:"Who returned to the recorded feed?",bundle:"Completion favors a different duration",plan:"How large would a follow-up test be?"};
+function choose(id,label,options,key){
+  const wrapper=document.createElement("label");
+  wrapper.textContent=label;
+  const select=document.createElement("select");select.id=id;
+  options.forEach(([value,text])=>select.add(new Option(text,value)));
+  select.value=state[key];
+  select.addEventListener("change",()=>{state[key]=typeof state[key]==="number"?Number(select.value):select.value;render(false);});
+  wrapper.append(select);get("controls").append(wrapper);
+}
+function cards(values){
+  get("cards").replaceChildren(...values.map(([label,value])=>{
+    const card=document.createElement("div");card.className="card";
+    const span=document.createElement("span");span.textContent=label;
+    const strong=document.createElement("strong");strong.textContent=value;
+    card.append(span,strong);return card;
+  }));
+}
+function table(headers,rows){
+  const head=document.createElement("thead"), hrow=head.insertRow();
+  headers.forEach((text)=>{const th=document.createElement("th"); th.scope="col";th.textContent=text;hrow.append(th);});
+  const body=document.createElement("tbody");
+  rows.forEach((values)=>{const row=body.insertRow();values.forEach((text,i)=>{
+    const cell=document.createElement(i===0?"th":"td");if(i===0)cell.scope="row";cell.textContent=text;row.append(cell);
+  });});
+  get("table").replaceChildren(head,body);
+}
+function graph(title,series,labels,format,{baseline=0,connect=true,range=null}={}){
+  const svg=get("chart");svg.replaceChildren();
+  const width=small.matches?345:850,height=small.matches?200:246,left=small.matches?50:70,right=width-18,top=18,bottom=height-37;
+  svg.setAttribute("viewBox",`0 0 ${width} ${height}`);
+  const svgNS="http://www.w3.org/2000/svg";
+  function el(tag,attrs,text){
+    const node=document.createElementNS(svgNS,tag);
+    Object.entries(attrs).forEach(([k,v])=>node.setAttribute(k,v));
+    if(text!==undefined)node.textContent=text;
+    svg.append(node);return node;
+  }
+  el("title",{id:"chart-title"},title);
+  const all=series.flatMap((s)=>s.values);
+  const lo=range?range[0]:Math.min(baseline,...all),hi=range?range[1]:Math.max(baseline,...all)*1.1;
+  const x=i=>left+(right-left)*(i+(connect?0:.5))/(connect?Math.max(1,labels.length-1):labels.length);
+  const y=v=>bottom-(v-lo)*(bottom-top)/(hi-lo||1);
+  const line=(x1,y1,x2,y2,stroke,width=1)=>el("line",{x1,y1,x2,y2,stroke,"stroke-width":width});
+  for(let i=0;i<5;i++){
+    const val=lo+(hi-lo)*i/4;
+    line(left,y(val),right,y(val),"#e0e7ef");
+    el("text",{x:left-6,y:y(val)+4,"text-anchor":"end","font-size":11,fill:"#515e72"},format(val));
+  }
+  if(lo<=baseline&&baseline<=hi)line(left,y(baseline),right,y(baseline),"#76849a");
+  labels.forEach((label,i)=>{
+    if(labels.length>8&&i!==labels.length-1&&(i%3!==0||i===labels.length-2))return;
+    el("text",{x:x(i),y:bottom+22,"text-anchor":"middle","font-size":small.matches?9:12,fill:"#515e72"},label);
+  });
+  series.forEach(({values,color},index)=>{
+    if(connect)el("polyline",{points:values.map((v,i)=>`${x(i)},${y(v)}`).join(" "),fill:"none",stroke:color,"stroke-width":2.5});
+    values.forEach((v,i)=>{
+      if(connect)el("circle",{cx:x(i),cy:y(v),r:3,fill:color});
+      else {
+        const w=Math.min(42,(right-left)/labels.length*.34), offset=(index-(series.length-1)/2)*w;
+        el("rect",{x:x(i)+offset-w/2,y:Math.min(y(v),y(baseline)),width:w-2,height:Math.abs(y(v)-y(baseline)),fill:color});
+      }
+    });
+  });
+}
+const color="#1249a2", orange="#9b4c13";
+function diagnose(){
+  const day=data.daily.filter(r=>r.source===state.source);
+  const metrics=data.windows.filter(r=>r.source===state.source);
+  const watch=metrics.find(r=>r.metric==="watch_120");
+  const cells=data.decomposition.filter(r=>r.source===state.source&&r.spec===state.spec);
+  const sums=k=>cells.reduce((sum,r)=>sum+r[k],0);
+  get("status").textContent=`Mean watch time changed by ${signed(watch.delta)} seconds per impression (95% user-bootstrap interval ${signed(watch.lo)} to ${signed(watch.hi)}). Early April 22–28 · late May 2–8.`;
+  cards([["Change from exposure mix",signed(sums("mix"))+" s"],["Change within groups",signed(sums("within"))+" s"],["Change from one-window groups",signed(sums("support"))+" s"]]);
+  graph("Daily mean watch seconds per impression",[{values:day.map(r=>r.watch_120),color}],day.map(r=>r.day.slice(5)),x=>f(x,1)+"s");
+  get("caption").textContent="Daily mean capped watch seconds per recorded impression. The table assigns the early-to-late difference to the selected grouping.";
+  table(["Cell","Early impressions","Late impressions","Mix Δ s","Within Δ s","Support Δ s"],cells.map(r=>[r.cell,n(r.n_early),n(r.n_late),signed(r.mix,3),signed(r.within,3),signed(r.support,3)]));
+  const complete=metrics.find(r=>r.metric==="completion"),positive=metrics.find(r=>r.metric==="positive");
+  get("note").textContent=`Completion changes by ${signed(100*complete.delta)} pp among known durations. Positive actions change by ${signed(100*positive.delta)} pp. Mix and within-group contributions describe how the aggregate moved. They cannot identify why viewers or the ranking system changed.`;
+}
+function cohort(){
+  const rows=data.cohorts.filter(r=>r.offset_days===state.offset);
+  const users=rows.reduce((s,r)=>s+r.users,0),returns=rows.reduce((s,r)=>s+r.returned,0);
+  get("status").textContent=`Exact day-${state.offset} return after first observed standard impression. Only cohorts with complete follow-up enter the calculation.`;
+  cards([["Mature cohorts",n(rows.length)],["Observed users",n(users)],["Pooled recorded return",pct(returns/users)]]);
+  graph("Exact-day return by first observed day",[{values:rows.map(r=>r.rate),color}],rows.map(r=>r.first_seen.slice(5)),pct,{range:[0,1]});
+  get("caption").textContent="Cohort estimates use standard impressions. The table reports Wilson intervals for each cohort.";
+  table(["First observed","Users","Returned", "Rate","95% interval"],rows.map(r=>[r.first_seen,n(r.users),n(r.returned),pct(r.rate),`${pct(r.lo)} – ${pct(r.hi)}`]));
+  const last=data.persistence.filter(r=>r.day==="2022-05-08");
+  const list=last.map(r=>`${n(r.active_users)} ${r.status}`).join(", ");
+  get("note").textContent=`Final recorded day: ${list}. A missing return means no standard impression in this release on that day. First observed here does not establish signup or first-ever use.`;
+}
+function bundle(){
+  const rows=data.bundles.filter(r=>r.source===state.source), watch=rows[0], finish=rows[1], positive=rows[2];
+  get("status").textContent=`Tab 1 only. Short videos (up to 15 s) have ${pct(finish.first)} completion versus ${pct(finish.second)} for 30–60 s videos. Mean watch seconds are ${f(watch.first)} and ${f(watch.second)}, respectively.`;
+  cards([["Short impressions",n(watch.short_n)],["Long impressions",n(watch.long_n)],["Viewers across both",n(watch.users)]]);
+  graph("Completion and positive action rates by duration",[{values:[finish.first,positive.first],color},{values:[finish.second,positive.second],color:orange}],["Completion","Positive action"],pct,{connect:false,range:[0,1]});
+  get("caption").textContent="Blue shows videos up to 15 seconds. Orange shows videos over 30 and up to 60 seconds.";
+  const labels=["Watch seconds / impression","Completion","Positive action"];
+  table(["Metric","Short","Long","Long − short [95% interval]"],rows.map((r,i)=>{
+    const k=i===0?1:100,unit=i===0?" s":" pp";
+    return [labels[i],i===0?f(r.first)+" s":pct(r.first),i===0?f(r.second)+" s":pct(r.second),
+      `${signed(k*r.delta)}${unit} [${signed(k*r.lo)}, ${signed(k*r.hi)}]`];
+  }));
+  get("note").textContent="The interval resamples viewers and treats the released catalog as fixed. A duration band bundles content characteristics. This comparison does not measure the effect of editing the same video to a different length.";
+}
+function plan(){
+  const row=data.power.find(r=>r.relative_lift===state.lift&&r.target_power===state.target);
+  get("status").textContent=`Planning projection for a new user-randomized test at ${pct(row.relative_lift)} relative watch-time lift. Sample sizes are per arm.`;
+  cards([["Watch-time requirement",n(row.watch_per_arm)],["D7 guardrail at 80% power",n(row.d7_per_arm_80)],["Larger marginal requirement",n(row.larger_requirement)]]);
+  const rows=data.power.filter(r=>r.target_power===state.target);
+  graph("Watch-time and day-seven sample requirements",[
+    {values:rows.map(r=>r.watch_per_arm),color},
+    {values:rows.map(r=>r.d7_per_arm_80),color:orange}
+  ],rows.map(r=>pct(r.relative_lift)),x=>n(Math.round(x)));
+  get("caption").textContent="Blue is the watch-time requirement by target lift. Orange is the D7 noninferiority sizing requirement with a one-percentage-point loss margin.";
+  table(["Users / arm","Synthetic lift","Rejection rate","95% Monte Carlo interval"],data.power_calibration.map(r=>[n(r.per_arm),pct(r.relative_lift),pct(r.rejection_rate),`${pct(r.lo)} – ${pct(r.hi)}`]));
+  get("note").textContent=`The simulation samples user-level weekly totals from the released feed and scales one arm by the indicated lift. The larger sample-size figure satisfies the two marginal targets under the planning assumptions. Joint power, traffic eligibility and production variance need separate validation.`;
+}
+function render(controls=true){
+  if(controls){
+    get("controls").replaceChildren();
+    if(["diagnose","bundle"].includes(state.view))choose("source-select","Exposure source",sources,"source");
+    if(state.view==="diagnose")choose("spec-select","Breakdown",["duration","surface","surface × duration"].map(s=>[s,s]),"spec");
+    if(state.view==="cohort")choose("offset-select","Return horizon",[[1,"Day 1"],[7,"Day 7"]],"offset");
+    if(state.view==="plan"){
+      choose("lift-select","Minimum relative lift",[.01,.02,.03,.05,.08,.10].map(v=>[v,pct(v)]),"lift");
+      choose("target-select","Watch-time power",[[.80,"80%"],[.90,"90%"]],"target");
+    }
+  }
+  get("heading").textContent=titles[state.view];
+  for(const view of Object.keys(titles))get(view).setAttribute("aria-pressed",view===state.view);
+  ({diagnose,cohort,bundle,plan})[state.view]();
+}
+for(const view of Object.keys(titles))get(view).addEventListener("click",()=>{state.view=view;render();});
+small.addEventListener("change",()=>render(false));render();
+</script>
+</body>
+</html>

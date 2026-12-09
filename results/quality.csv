@@ -1,0 +1,3 @@
+source,retained_events,users,unknown_duration,catalog_misses,key_collisions,exact_duplicates_removed
+random,1186049,27285,36920,0,0,10
+standard,1414622,27077,28860,0,1486,21987
